@@ -1,7 +1,7 @@
-import prisma from '@/utils/database';
 import { logAudit } from '@/utils/logs';
 import { withPermissionCheck } from '@/utils/permissionsManager';
 import { getQuotaForMemberOrThrow, memberHasQuotaAssignment } from '@/utils/quotaCustomEligibility';
+import { submitCustomQuota } from '@/utils/quotaSubmissions';
 import type { NextApiRequest, NextApiResponse } from 'next';
 
 type Data = {
@@ -40,34 +40,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse<Data>) {
     return res.status(403).json({ success: false, error: 'Not assigned to this quota' });
   }
 
-  const existing = await prisma.quotaCustomCompletion.findUnique({
-    where: { quotaId_userId: { quotaId: qid, userId } },
-  });
-
-  if (existing?.status === 'pending') {
-    return res.status(400).json({ success: false, error: 'Already submitted for approval' });
-  }
-  if (existing?.status === 'approved') {
-    return res
-      .status(400)
-      .json({ success: false, error: 'This quota is already approved as complete' });
-  }
-
   try {
-    const completion = await prisma.quotaCustomCompletion.upsert({
-      where: { quotaId_userId: { quotaId: qid, userId } },
-      create: {
-        quotaId: qid,
-        userId,
-        status: 'pending',
-      },
-      update: {
-        status: 'pending',
-        submittedAt: new Date(),
-        reviewedAt: null,
-        reviewedByUserId: null,
-      },
-    });
+    const completion = await submitCustomQuota(qid, userId);
+    if (!completion) {
+      return res.status(400).json({ success: false, error: 'Already submitted or approved' });
+    }
 
     try {
       await logAudit(workspaceId, uid, 'activity.quota.custom_submit', `quota:${qid}`, {

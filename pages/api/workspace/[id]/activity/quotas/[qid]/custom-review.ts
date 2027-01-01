@@ -1,7 +1,7 @@
-import prisma from '@/utils/database';
 import { logAudit } from '@/utils/logs';
 import { withPermissionCheck } from '@/utils/permissionsManager';
 import { getQuotaForMemberOrThrow } from '@/utils/quotaCustomEligibility';
+import { reviewCustomQuota } from '@/utils/quotaSubmissions';
 import type { NextApiRequest, NextApiResponse } from 'next';
 
 type Data = {
@@ -50,28 +50,13 @@ async function handler(req: NextApiRequest, res: NextApiResponse<Data>) {
     return res.status(404).json({ success: false, error: quotaResult.error });
   }
 
-  const row = await prisma.quotaCustomCompletion.findUnique({
-    where: { quotaId_userId: { quotaId: qid, userId: targetUserId } },
-  });
-
-  if (!row || row.status !== 'pending') {
-    return res.status(400).json({ success: false, error: 'No pending completion for this member' });
-  }
-
-  const nextStatus = decision === 'approve' ? 'approved' : 'denied';
-
   try {
-    const completion = await prisma.quotaCustomCompletion.update({
-      where: { id: row.id },
-      data: {
-        status: nextStatus,
-        reviewedAt: new Date(),
-        reviewedByUserId: BigInt(reviewerId),
-      },
-      include: {
-        user: { select: { userid: true, username: true, picture: true } },
-      },
-    });
+    const completion = await reviewCustomQuota(qid, targetUserId, BigInt(reviewerId), decision);
+    if (!completion) {
+      return res
+        .status(400)
+        .json({ success: false, error: 'No pending completion for this member' });
+    }
 
     try {
       await logAudit(
@@ -79,7 +64,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse<Data>) {
         reviewerId,
         decision === 'approve' ? 'activity.quota.custom_approve' : 'activity.quota.custom_deny',
         `quota:${qid}`,
-        { quotaId: qid, memberUserId, decision: nextStatus },
+        { quotaId: qid, memberUserId, decision: completion.status },
       );
     } catch {}
 

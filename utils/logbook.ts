@@ -1,7 +1,11 @@
-import type { APIRequest } from '@/lib/withAuth';
 import type { Prisma } from '@prisma/client';
 
-import prisma from './database';
+export {
+  apiKeyHasPermission,
+  isWorkspaceMember,
+  missingPermissionError,
+  parseRobloxId,
+} from './publicApi';
 
 export const LOGBOOK_CREATE_PERMISSIONS = {
   note: 'logbook_note',
@@ -27,14 +31,6 @@ type LogbookAttachment = { name: string; mime: string; size: number; dataUrl: st
 
 export function isLogbookCreateType(value: unknown): value is LogbookCreateType {
   return typeof value === 'string' && (LOGBOOK_CREATE_TYPES as string[]).includes(value);
-}
-
-export function parseRobloxId(value: unknown): bigint | null {
-  if (typeof value !== 'string' && typeof value !== 'number') return null;
-  if (!/^\d{1,16}$/.test(String(value))) return null;
-
-  const parsed = Number(value);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? BigInt(parsed) : null;
 }
 
 function parseReason(reason: string): { text: string; attachments: LogbookAttachment[] } {
@@ -83,42 +79,4 @@ export function formatLogbookEntry(
     createdAt: entry.createdAt,
     updatedAt: entry.updatedAt,
   };
-}
-
-export async function isWorkspaceMember(workspaceGroupId: number, userId: bigint) {
-  const member = await prisma.workspaceMember.findUnique({
-    where: { workspaceGroupId_userId: { workspaceGroupId, userId } },
-    select: { userId: true },
-  });
-  return Boolean(member);
-}
-
-export async function apiKeyHasPermission(
-  req: APIRequest,
-  workspaceGroupId: number,
-  permission: string,
-): Promise<boolean> {
-  if (!req.apiKey) return false;
-
-  const member = await prisma.workspaceMember.findUnique({
-    where: {
-      workspaceGroupId_userId: { workspaceGroupId, userId: req.apiKey.createdById },
-    },
-    select: {
-      isAdmin: true,
-      user: {
-        select: { roles: { where: { workspaceGroupId }, select: { permissions: true } } },
-      },
-    },
-  });
-  if (!member) return false;
-
-  return (
-    Boolean(member.isAdmin) ||
-    member.user.roles.some((role) => role.permissions.includes(permission))
-  );
-}
-
-export function missingPermissionError(permission: string) {
-  return `API key creator is missing the ${permission} permission`;
 }
